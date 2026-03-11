@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, createContext, useContext } from "react";
+import { useState, useEffect, useRef, useCallback, createContext, useContext } from "react";
 
 // ─────────────────────────────────────────────────────────────
 //  THEME  — old warm cream + red accent ONLY in dark mode
@@ -545,36 +545,244 @@ const Nav = ({ active, scrollTo }) => {
 };
 
 // ─────────────────────────────────────────────────────────────
-//  PIANO KEYS — interactive mini keyboard
+//  DRUM MACHINE — techy pads, real audio, ZXCV keys, ripple FX
 // ─────────────────────────────────────────────────────────────
-const PianoKeys = ({ width = 200, height = 44 }) => {
+const DRUMS = [
+  { label: "KICK",   icon: "◉", key: "z", color: [162, 28,  28]  },
+  { label: "SNARE",  icon: "◈", key: "x", color: [180, 130, 40]  },
+  { label: "HI-HAT", icon: "◇", key: "c", color: [40,  140, 160] },
+  { label: "CLAP",   icon: "◎", key: "v", color: [120, 60,  180] },
+];
+
+const DrumMachine = ({ width = 200 }) => {
   const { dark } = useTheme();
-  const whites = 14;
-  const kw = width / whites;
-  const blackPattern = [1,1,0,1,1,1,0, 1,1,0,1,1,1,0]; // after which white key a black sits
-  const [lit, setLit] = useState(null);
-  const wColor  = dark ? "rgba(255,255,255,0.06)" : "rgba(26,23,20,0.06)";
-  const wBorder = dark ? "rgba(255,255,255,0.1)"  : "rgba(26,23,20,0.15)";
-  const wLit    = dark ? Rf(0.22) : "rgba(26,23,20,0.13)";
-  const bColor  = dark ? "rgba(255,255,255,0.18)" : "rgba(26,23,20,0.58)";
+  const ctxRef    = useRef(null);
+  const [active,   setActive]  = useState({});
+  const [ripples,  setRipples] = useState({});  // label → ripple key counter
+  const [hitCount, setHitCount] = useState({});
+
+  const getCtx = useCallback(async () => {
+    if (!ctxRef.current)
+      ctxRef.current = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctxRef.current.state === "suspended") await ctxRef.current.resume();
+    return ctxRef.current;
+  }, []);
+
+  const flash = useCallback((label) => {
+    // active flash
+    setActive(a => ({ ...a, [label]: true }));
+    setTimeout(() => setActive(a => ({ ...a, [label]: false })), 160);
+    // ripple — increment key to re-trigger animation
+    setRipples(r => ({ ...r, [label]: (r[label] || 0) + 1 }));
+    // hit counter
+    setHitCount(h => ({ ...h, [label]: (h[label] || 0) + 1 }));
+  }, []);
+
+  const playDrum = useCallback(async (type) => {
+    const ctx = await getCtx();
+    const now = ctx.currentTime;
+
+    if (type === "KICK") {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(160, now);
+      osc.frequency.exponentialRampToValueAtTime(0.001, now + 0.4);
+      gain.gain.setValueAtTime(1.2, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+      osc.connect(gain); gain.connect(ctx.destination);
+      osc.start(now); osc.stop(now + 0.42);
+    }
+    if (type === "SNARE") {
+      const osc = ctx.createOscillator();
+      const og  = ctx.createGain();
+      osc.type = "triangle"; osc.frequency.value = 180;
+      og.gain.setValueAtTime(0.5, now);
+      og.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+      osc.connect(og); og.connect(ctx.destination);
+      osc.start(now); osc.stop(now + 0.12);
+      const len = Math.floor(ctx.sampleRate * 0.18);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d   = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      const src = ctx.createBufferSource(); src.buffer = buf;
+      const flt = ctx.createBiquadFilter();
+      flt.type = "bandpass"; flt.frequency.value = 2200; flt.Q.value = 0.8;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.8, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+      src.connect(flt); flt.connect(ng); ng.connect(ctx.destination);
+      src.start(now);
+    }
+    if (type === "HI-HAT") {
+      const len = Math.floor(ctx.sampleRate * 0.07);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const d   = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      const src = ctx.createBufferSource(); src.buffer = buf;
+      const hp  = ctx.createBiquadFilter();
+      hp.type = "highpass"; hp.frequency.value = 8000;
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.5, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+      src.connect(hp); hp.connect(gain); gain.connect(ctx.destination);
+      src.start(now);
+    }
+    if (type === "CLAP") {
+      [0, 0.012, 0.024].forEach(offset => {
+        const len = Math.floor(ctx.sampleRate * 0.1);
+        const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const d   = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+        const src = ctx.createBufferSource(); src.buffer = buf;
+        const bp  = ctx.createBiquadFilter();
+        bp.type = "bandpass"; bp.frequency.value = 1400; bp.Q.value = 0.6;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.55, now + offset);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.1);
+        src.connect(bp); bp.connect(gain); gain.connect(ctx.destination);
+        src.start(now + offset);
+      });
+    }
+    flash(type);
+  }, [getCtx, flash]);
+
+  useEffect(() => {
+    const MAP = { z:"KICK", x:"SNARE", c:"HI-HAT", v:"CLAP" };
+    const onKey = (e) => { if (e.repeat) return; const d = MAP[e.key.toLowerCase()]; if (d) playDrum(d); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [playDrum]);
+
+  const gap  = 6;
+  const padW = (width - gap * 3) / 4;
+  const padH = Math.max(52, Math.round(padW * 0.85));
+
   return (
-    <div style={{ position: "relative", width, height, flexShrink: 0 }} onMouseLeave={() => setLit(null)}>
-      {Array.from({ length: whites }).map((_, i) => (
-        <div key={i} onMouseEnter={() => setLit(i)}
-          style={{ position: "absolute", left: i * kw, top: 0, width: kw - 1.5, height,
-            background: lit === i ? wLit : wColor,
-            border: `1px solid ${wBorder}`, borderRadius: "0 0 4px 4px",
-            cursor: "pointer", transition: "background 0.12s", boxSizing: "border-box" }} />
-      ))}
-      {blackPattern.map((has, i) => !has ? null : (
-        <div key={`b${i}`} style={{ position: "absolute", left: (i + 1) * kw - kw * 0.3,
-          top: 0, width: kw * 0.55, height: height * 0.6,
-          background: bColor, borderRadius: "0 0 3px 3px", zIndex: 2, pointerEvents: "none" }} />
-      ))}
-      <div style={{ position: "absolute", bottom: -16, left: 0, right: 0, textAlign: "center",
-        fontFamily: "'DM Mono', monospace", fontSize: 7, letterSpacing: 2,
-        color: dark ? Rf(0.5) : "rgba(26,23,20,0.28)", textTransform: "uppercase" }}>
-        ♩ keyboard / piano
+    <div style={{ display:"flex", flexDirection:"column", gap:8, width }}>
+
+      {/* ── top bar: label + hit counters ── */}
+      <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center",
+        borderBottom: `1px solid ${dark?"rgba(255,255,255,0.07)":"rgba(26,23,20,0.08)"}`,
+        paddingBottom: 5 }}>
+        <span style={{ fontFamily:"'DM Mono',monospace", fontSize:7, letterSpacing:3,
+          color: dark?"rgba(195,175,150,0.35)":"rgba(26,23,20,0.22)", textTransform:"uppercase" }}>
+          ◈ drum machine
+        </span>
+        <div style={{ display:"flex", gap:8 }}>
+          {DRUMS.map(({label, key, color:[r,g,b]}) => (
+            <span key={label} style={{ fontFamily:"'DM Mono',monospace", fontSize:6,
+              letterSpacing:1, color:`rgba(${r},${g},${b},${dark?0.5:0.4})` }}>
+              {key.toUpperCase()}:{hitCount[label]||0}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {/* ── pads ── */}
+      <div style={{ display:"flex", gap, width:"100%" }}>
+        {DRUMS.map(({ label, icon, key, color:[r,g,b] }) => {
+          const on  = !!active[label];
+          const rk  = ripples[label] || 0;
+          const col = `rgba(${r},${g},${b}`;
+          return (
+            <div key={label}
+              onMouseDown={() => playDrum(label)}
+              onTouchStart={e => { e.preventDefault(); playDrum(label); }}
+              style={{
+                flex: 1, height: padH,
+                position: "relative", overflow: "hidden",
+                background: on
+                  ? (dark ? `${col},0.28)` : `${col},0.18)`)
+                  : (dark ? `${col},0.08)` : `${col},0.05)`),
+                border: `1px solid ${col},${on ? 0.75 : 0.18})`,
+                borderRadius: 8,
+                cursor: "pointer",
+                display: "flex", flexDirection:"column",
+                alignItems:"center", justifyContent:"center", gap:4,
+                userSelect:"none", WebkitUserSelect:"none",
+                transition: "background 0.06s, border-color 0.06s",
+                transform: on ? "scale(0.93)" : "scale(1)",
+                transitionProperty: "background, border-color, transform",
+                transitionDuration: on ? "0.04s" : "0.18s",
+                // outer glow
+                boxShadow: on
+                  ? `0 0 18px ${col},${dark?0.45:0.25}), inset 0 0 20px ${col},${dark?0.12:0.07})`
+                  : `inset 0 0 0px transparent`,
+              }}>
+
+              {/* scan-line overlay */}
+              <div style={{ position:"absolute", inset:0, pointerEvents:"none",
+                backgroundImage: `repeating-linear-gradient(0deg, transparent, transparent 2px, ${col},${dark?0.04:0.03}) 2px, ${col},${dark?0.04:0.03}) 4px)`,
+                borderRadius:8 }} />
+
+              {/* corner brackets — top-left */}
+              <div style={{ position:"absolute", top:4, left:4, width:8, height:8,
+                borderTop:`1px solid ${col},${on?0.7:0.25})`,
+                borderLeft:`1px solid ${col},${on?0.7:0.25})`,
+                transition:"border-color 0.1s" }} />
+              {/* corner brackets — bottom-right */}
+              <div style={{ position:"absolute", bottom:4, right:4, width:8, height:8,
+                borderBottom:`1px solid ${col},${on?0.7:0.25})`,
+                borderRight:`1px solid ${col},${on?0.7:0.25})`,
+                transition:"border-color 0.1s" }} />
+
+              {/* ripple ring — re-triggered by key change */}
+              {rk > 0 && (
+                <div key={rk} style={{
+                  position:"absolute", top:"50%", left:"50%",
+                  width: padW * 0.5, height: padW * 0.5,
+                  marginTop: -(padW * 0.25), marginLeft: -(padW * 0.25),
+                  borderRadius:"50%",
+                  border:`2px solid ${col},0.8)`,
+                  animation:"drumRipple 0.5s ease-out forwards",
+                  pointerEvents:"none",
+                }} />
+              )}
+
+              {/* icon */}
+              <span style={{
+                fontSize: Math.max(14, Math.round(padW * 0.22)),
+                lineHeight:1,
+                color: on ? `rgb(${Math.min(r+100,255)},${Math.min(g+80,255)},${Math.min(b+80,255)})`
+                           : `${col},${dark?0.4:0.3})`,
+                transition:"color 0.05s",
+                filter: on ? `drop-shadow(0 0 6px ${col},0.8))` : "none",
+              }}>{icon}</span>
+
+              {/* label */}
+              <span style={{
+                fontFamily:"'DM Mono',monospace",
+                fontSize: Math.max(6, Math.round(padW * 0.095)),
+                letterSpacing:1.5, textTransform:"uppercase", lineHeight:1,
+                color: on ? `rgb(${Math.min(r+80,255)},${Math.min(g+60,255)},${Math.min(b+60,255)})`
+                           : `${col},${dark?0.45:0.3})`,
+                transition:"color 0.06s",
+              }}>{label}</span>
+
+              {/* key badge */}
+              <div style={{
+                fontFamily:"'DM Mono',monospace",
+                fontSize: Math.max(5, Math.round(padW * 0.08)),
+                color: `${col},${on?(dark?0.9:0.7):0.22})`,
+                background: `${col},${on?0.15:0.06})`,
+                border:`1px solid ${col},${on?0.4:0.12})`,
+                borderRadius:3, padding:"1px 4px", lineHeight:1.4,
+                transition:"all 0.06s",
+              }}>{key.toUpperCase()}</div>
+
+            </div>
+          );
+        })}
+      </div>
+
+      {/* ── bottom hint ── */}
+      <div style={{ display:"flex", justifyContent:"center", gap:12, alignItems:"center" }}>
+        <div style={{ flex:1, height:1, background: dark?"rgba(255,255,255,0.05)":"rgba(26,23,20,0.06)" }} />
+        <span style={{ fontFamily:"'DM Mono',monospace", fontSize:6, letterSpacing:2,
+          color: dark?"rgba(195,175,150,0.25)":"rgba(26,23,20,0.2)", textTransform:"uppercase",
+          whiteSpace:"nowrap" }}>tap pads · z x c v</span>
+        <div style={{ flex:1, height:1, background: dark?"rgba(255,255,255,0.05)":"rgba(26,23,20,0.06)" }} />
       </div>
     </div>
   );
@@ -887,7 +1095,7 @@ const HomeSection = ({ scrollTo }) => {
                   <div key={t} style={{ ...mono(9,C.textMid), marginBottom:9 }}>{t}</div>
                 ))}
               </div>
-              <PianoKeys width={175} height={44} />
+              <DrumMachine width={175} />
               <AudioWave bars={22} height={26} width={175} />
             </div>
 
@@ -924,11 +1132,11 @@ const HomeSection = ({ scrollTo }) => {
               </div>
               <Tagline />
             </div>
-            {/* Below: piano-left, stack-right — equal halves */}
+            {/* Below: drum-left, stack-right — equal halves */}
             <div style={{ display:"flex", alignItems:"flex-start", justifyContent:"center",
               gap:32, width:"100%" }}>
               <div style={{ flex:1, display:"flex", flexDirection:"column", gap:12, alignItems:"flex-start" }}>
-                <PianoKeys width={200} height={42} />
+                <DrumMachine width={200} />
                 <AudioWave bars={20} height={22} width={200} />
               </div>
               <div style={{ flex:1, display:"flex", flexDirection:"column", alignItems:"flex-start" }}>
@@ -949,8 +1157,8 @@ const HomeSection = ({ scrollTo }) => {
               <Sphere size={sphSz} />
             </div>
             <Tagline />
-            {/* Piano full-width */}
-            <PianoKeys width={pianoW} height={40} />
+            {/* Drum machine full-width */}
+            <DrumMachine width={pianoW} />
             <AudioWave bars={Math.round(pianoW / 6)} height={20} width={pianoW} />
           </div>
         )}
@@ -1558,6 +1766,7 @@ export default function App() {
           @keyframes stringVibrate{0%{transform:scaleY(1)}15%{transform:scaleY(3) translateY(-1px)}35%{transform:scaleY(0.6) translateY(1px)}55%{transform:scaleY(2) translateY(-0.5px)}75%{transform:scaleY(1.2)}100%{transform:scaleY(1)}}
           @keyframes waveBar{0%{transform:scaleY(0.35)}100%{transform:scaleY(1)}}
           @keyframes orbitSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+          @keyframes drumRipple{0%{transform:scale(1);opacity:0.9}100%{transform:scale(3.2);opacity:0}}
         `}</style>
 
         <ElegantCursor />
